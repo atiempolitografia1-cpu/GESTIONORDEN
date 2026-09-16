@@ -6,6 +6,94 @@ import io
 import re
 from fpdf import FPDF
 
+
+# gastos pestaña 
+def mostrar_modulo_carga_masiva_gastos():
+    st.markdown("---")
+    with st.expander("📂 Importar Gastos Masivamente desde Excel (.xlsx)"):
+        st.caption("Sube tu archivo mensual de Excel para procesar automáticamente todos los días y clasificarlos.")
+        
+        archivo_excel = st.file_uploader("Selecciona el archivo Excel del mes", type=["xlsx"])
+        
+        if archivo_excel is not None:
+            if st.button("🚀 INICIAR CARGA MASIVA", use_container_width=True, type="primary"):
+                with st.spinner("Procesando hojas de Excel y enviando a Google Sheets..."):
+                    try:
+                        xls = pd.ExcelFile(archivo_excel)
+                        columnas_gastos = [
+                            (10, 11, "EFECTIVO"),
+                            (12, 13, "NEQUI"),
+                            (14, 15, "BANCOLOMBIA")
+                        ]
+                        
+                        gastos_a_subir = []
+                        
+                        for sheet_name in xls.sheet_names:
+                            if not sheet_name.strip().isdigit():
+                                continue
+                                
+                            dia = sheet_name.strip().zfill(2)
+                            fecha_str = f"{dia}/07/2026"
+                            
+                            df = pd.read_excel(archivo_excel, sheet_name=sheet_name)
+                            
+                            for col_concepto, col_valor, medio_pago in columnas_gastos:
+                                for i in range(4, min(34, len(df))):
+                                    concepto = df.iloc[i, col_concepto]
+                                    valor = df.iloc[i, col_valor]
+
+                                    if pd.notna(concepto) and pd.notna(valor):
+                                        try:
+                                            valor_num = float(valor)
+                                            if valor_num <= 0:
+                                                continue
+                                        except ValueError:
+                                            continue
+
+                                        if any(x in str(concepto).lower() for x in ["total", "gasto", "saldo", "suma"]):
+                                            continue
+
+                                        c = str(concepto).lower()
+                                        if any(p in c for p in ["andres", "roberto", "miguel", "deisy", "yeison", "niyire", "harvey", "sueldo", "bono", "mensa", "diseñador", "impresor"]):
+                                            categoria = "Empleado"
+                                        elif "arriendo" in c:
+                                            categoria = "Arriendo"
+                                        elif any(p in c for p in ["luz", "agua", "gasolina", "gas"]):
+                                            categoria = "Servicios"
+                                        elif any(p in c for p in ["broca", "corcho", "cinta", "almohadilla", "papel", "tinta"]):
+                                            categoria = "Insumos"
+                                        else:
+                                            categoria = "Otros"
+
+                                        payload = {
+                                            "accion": "insertar",
+                                            "tipo_registro": "gastos",
+                                            "fecha": fecha_str,
+                                            "empresa": str(concepto).strip().upper(),
+                                            "valor_total": valor_num,
+                                            "abono": valor_num,
+                                            "saldo": 0.0,
+                                            "tipo": categoria,
+                                            "factura_e": "NO",
+                                            "descripcion": f"Carga Masiva Excel (Día {dia})",
+                                            "medio": medio_pago
+                                        }
+                                        gastos_a_subir.append(payload)
+
+                        exitosos = 0
+                        barra_progreso = st.progress(0)
+                        total_items = len(gastos_a_subir)
+                        
+                        for idx, g in enumerate(gastos_a_subir):
+                            if enviar_google(g):
+                                exitosos += 1
+                            barra_progreso.progress((idx + 1) / total_items)
+
+                        st.success(f"✅ ¡Carga masiva completada! Se registraron {exitosos} de {total_items} gastos correctamente.")
+                        st.rerun()
+
+                    except Exception as e:
+                        st.error(f"❌ Ocurrió un error al procesar el archivo: {e}")
 # --- 1. CONFIGURACIÓN Y ESTILOS ---
 st.set_page_config(page_title="Gestión Negocio Pro", layout="centered", initial_sidebar_state="expanded")
 
@@ -592,6 +680,8 @@ if opcion == "Ventas":
     # --- PESTAÑA 3: GESTIÓN DE GASTOS ---
     if st.session_state['rol'] == 'admin':
         with tabs[3]:
+            # Agregar el módulo al final de la pestaña
+            mostrar_modulo_carga_masiva_gastos()
             st.subheader("💸 Módulo de Gastos Operativos")
             
             # Dividimos la pantalla en dos columnas funcionales
