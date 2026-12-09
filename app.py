@@ -122,8 +122,24 @@ st.markdown("""
     </style>
     """, unsafe_allow_html=True)
 
-SHEET_ID = "1UGxbXTQhXKJ-JmKxpzglccDJrZgpCsTDflKO9N8RMTc"
-URL_SCRIPT = "https://script.google.com/macros/s/AKfycby9QPuzJMxPxNtgAY4bgdGhNoAhsSH9SYWoIx_WV-VDwiSj8SwgQ0LDBwPrMroDMZJ2_A/exec"
+# --- CONFIGURACIÓN MULTIAÑO ---
+CONFIG_ANOS = {
+    "2027 (Actual)": {
+        "sheet_id": "AKfycbzSGTW_iuSLqj8aXgbNoLmsR4oVtqMY0BjdfcZCerWSzzsRV-itZab-f03BwKKe0FVwzw",
+        "url_script": "https://script.google.com/macros/s/AKfycbzSGTW_iuSLqj8aXgbNoLmsR4oVtqMY0BjdfcZCerWSzzsRV-itZab-f03BwKKe0FVwzw/exec"
+    },
+    "2026 (Histórico)": {
+        "sheet_id": "1UGxbXTQhXKJ-JmKxpzglccDJrZgpCsTDflKO9N8RMTc",
+        "url_script": "https://script.google.com/macros/s/AKfycby9QPuzJMxPxNtgAY4bgdGhNoAhsSH9SYWoIx_WV-VDwiSj8SwgQ0LDBwPrMroDMZJ2_A/exec"
+    }
+}
+
+# Selector en la barra lateral (debe ir ANTES de leer_datos)
+with st.sidebar:
+    ano_activo = st.selectbox("📅 Año de Trabajo:", list(CONFIG_ANOS.keys()), index=0)
+
+SHEET_ID = CONFIG_ANOS[ano_activo]["sheet_id"]
+URL_SCRIPT = CONFIG_ANOS[ano_activo]["url_script"]
 
 # --- 2. FUNCIONES DE FORMATO Y DATOS ---
 def formato_pesos(valor):
