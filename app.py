@@ -308,21 +308,27 @@ def enviar_google(payload):
     except: return False
 
 # --- 3. LOGIN ---
+# --- 3. LOGIN ---
 if 'autenticado' not in st.session_state: st.session_state['autenticado'] = False
 df_users_db = leer_datos("usuarios")
 
 if not st.session_state['autenticado']:
     st.title("🔐 Acceso al Sistema")
     with st.form("login"):
-        u_list = df_users_db['nombre'].unique().tolist() if not df_users_db.empty else ["Administrador"]
+        tiene_usuarios = not df_users_db.empty and 'nombre' in df_users_db.columns
+        u_list = df_users_db['nombre'].unique().tolist() if tiene_usuarios else ["Administrador"]
         u_input = st.selectbox("Usuario", u_list)
         p_input = st.text_input("Contraseña", type="password")
         if st.form_submit_button("INGRESAR", use_container_width=True):
-            user_data = df_users_db[df_users_db['nombre'] == u_input]
-            if not user_data.empty and str(user_data.iloc[0]['clave']).strip() == str(p_input).strip():
-                st.session_state.update({"autenticado": True, "usuario": u_input, "rol": str(user_data.iloc[0]['rol']).lower()})
-                st.rerun()
-            else: st.error("❌ Datos incorrectos")
+            if not tiene_usuarios:
+                st.error("⚠️ No se pudo leer la pestaña 'usuarios' de este año. Revisa que el 'sheet_id' sea el del Google Sheet (no el del Script) y que esté compartido como 'Cualquier persona con el enlace'.")
+            else:
+                user_data = df_users_db[df_users_db['nombre'] == u_input]
+                if not user_data.empty and str(user_data.iloc[0]['clave']).strip() == str(p_input).strip():
+                    st.session_state.update({"autenticado": True, "usuario": u_input, "rol": str(user_data.iloc[0]['rol']).lower()})
+                    st.rerun()
+                else:
+                    st.error("❌ Datos incorrectos")
     st.stop()
 
 # --- 4. INTERFAZ ---
