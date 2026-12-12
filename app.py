@@ -125,7 +125,7 @@ st.markdown("""
 # --- CONFIGURACIÓN MULTIAÑO ---
 CONFIG_ANOS = {
     "2027 (Actual)": {
-        "sheet_id": "AKfycbzSGTW_iuSLqj8aXgbNoLmsR4oVtqMY0BjdfcZCerWSzzsRV-itZab-f03BwKKe0FVwzw",
+        "sheet_id": "1k1jLuh1R5wiFFC-b28-J1sVLf_5nCbhdc-A0Xsr9yi8",
         "url_script": "https://script.google.com/macros/s/AKfycbzSGTW_iuSLqj8aXgbNoLmsR4oVtqMY0BjdfcZCerWSzzsRV-itZab-f03BwKKe0FVwzw/exec"
     },
     "2026 (Histórico)": {
