@@ -250,12 +250,22 @@ def a_numero(valor):
     except: return 0.0
 
 def leer_datos(pestana):
+    cols_por_defecto = {
+        "ventas": ['fecha', 'n_orden', 'descripcion', 'total', 'abono', 'saldo', 'metodo_pago', 'estado', 'empleado', 'cliente', 'nit', 'celular', 'correo', 'factura', 'historial_pagos', 'total_n', 'abono_n', 'saldo_n', 'fecha_dt', 'solo_dia'],
+        "caja": ['fecha', 'n_orden', 'valor', 'metodo', 'empleado', 'valor_n', 'fecha_dt', 'solo_dia'],
+        "gastos": ['id_gasto', 'fecha', 'empresa', 'valor_total', 'abono', 'saldo', 'tipo', 'factura_e', 'descripcion', 'medio', 'total_n', 'abono_n', 'saldo_n', 'fecha_dt', 'solo_dia'],
+        "usuarios": ['nombre', 'clave', 'rol'],
+        "horarios": ['fecha', 'empleado', 'evento', 'hora']
+    }
     try:
         # Usamos microsegundos para evitar el caché de Google
         url = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/gviz/tq?tqx=out:csv&sheet={pestana}&t={datetime.now().microsecond}"
         res = requests.get(url, timeout=10)
         df = pd.read_csv(io.StringIO(res.text), dtype=str).fillna('')
         
+        if df.empty and pestana in cols_por_defecto:
+            return pd.DataFrame(columns=cols_por_defecto[pestana])
+
         if pestana == "ventas":
             cols = ['fecha', 'n_orden', 'descripcion', 'total', 'abono', 'saldo', 'metodo_pago', 'estado', 'empleado', 'cliente', 'nit', 'celular', 'correo', 'factura', 'historial_pagos']
             df = df.iloc[:, :len(cols)]
@@ -278,7 +288,6 @@ def leer_datos(pestana):
             df = df.dropna(subset=['fecha_dt'])
             df['solo_dia'] = df['fecha_dt'].dt.date
 
-        # --- BLOQUE NUEVO: GASTOS ---
         elif pestana == "gastos":
             cols_g = ['id_gasto', 'fecha', 'empresa', 'valor_total', 'abono', 'saldo', 'tipo', 'factura_e', 'descripcion', 'medio']
             df = df.iloc[:, :len(cols_g)]
@@ -288,18 +297,14 @@ def leer_datos(pestana):
             df['saldo_n'] = df['saldo'].apply(a_numero)
             df['fecha_dt'] = pd.to_datetime(df['fecha'], dayfirst=True, errors='coerce')
             df['solo_dia'] = df['fecha_dt'].dt.date
-        # ----------------------------
         
         elif pestana == "horarios":
-            if not df.empty:
-                df = df.iloc[:, :4] 
-                df.columns = ['fecha', 'empleado', 'evento', 'hora']
-            else:
-                return pd.DataFrame(columns=['fecha', 'empleado', 'evento', 'hora'])
+            df = df.iloc[:, :4] 
+            df.columns = ['fecha', 'empleado', 'evento', 'hora']
             
         return df
     except: 
-        return pd.DataFrame()
+        return pd.DataFrame(columns=cols_por_defecto.get(pestana, []))
 
 def enviar_google(payload):
     try:
