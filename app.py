@@ -386,11 +386,10 @@ if opcion == "Ventas":
     else:
         df_v = df_v_comp[df_v_comp['empleado'] == st.session_state['usuario']].copy()
     
-    t_labels = ["📝 Registrar", "✏️ Editar / Abonar"]
     if st.session_state['rol'] == 'admin': 
-        t_labels.append("📊 Reportes Avanzados")
-        t_labels.append("💸 Gastos")
-        t_labels.append("⏰ Horarios") 
+        t_labels = ["📝 Registrar", "✏️ Editar / Abonar", "📊 Reportes Avanzados", "💸 Gastos", "⏰ Horarios"]
+    else:
+        t_labels = ["📝 Registrar", "✏️ Editar / Abonar", "⏰ Mi Asistencia"]
         
     tabs = st.tabs(t_labels)
     
@@ -966,7 +965,150 @@ if opcion == "Ventas":
                     use_container_width=True
                 )
 
-    
+    # --- PESTAÑA HORARIOS / ASISTENCIA ---
+    tab_horarios = tabs[4] if st.session_state['rol'] == 'admin' else tabs[2]
+    with tab_horarios:
+        ahora_col = datetime.now() - timedelta(hours=5)
+        fecha_hoy_str = ahora_col.strftime("%d/%m/%Y")
+        hora_actual_str = ahora_col.strftime("%I:%M:%S %p")
+        usuario_actual = st.session_state['usuario']
+
+        df_horarios = leer_datos("horarios")
+
+        st.subheader("⏰ Control de Asistencia y Horarios")
+        st.caption(f"Fecha actual: **{fecha_hoy_str}** | Hora del sistema (Colombia): **{hora_actual_str}**")
+
+        # Filtramos los registros de hoy del usuario que tiene la sesión abierta
+        if not df_horarios.empty:
+            mis_marcaciones_hoy = df_horarios[
+                (df_horarios['fecha'].astype(str).str.strip() == fecha_hoy_str) &
+                (df_horarios['empleado'].astype(str).str.strip().str.upper() == usuario_actual.upper())
+            ]
+            eventos_hoy = mis_marcaciones_hoy['evento'].str.upper().tolist()
+        else:
+            mis_marcaciones_hoy = pd.DataFrame()
+            eventos_hoy = []
+
+        # --- BLOQUE 1: RELOJ DE MARCACIÓN PARA EL USUARIO ACTUAL ---
+        st.markdown(f"### 👋 Marcación rápida: **{usuario_actual.upper()}**")
+        c_b1, c_b2, c_b3, c_b4 = st.columns(4)
+
+        ya_llego = "LLEGADA" in eventos_hoy
+        ya_salio_alm = "SALIDA ALMUERZO" in eventos_hoy
+        ya_volvio_alm = "REGRESO ALMUERZO" in eventos_hoy
+        ya_salio = "SALIDA" in eventos_hoy
+
+        if c_b1.button("🟢 LLEGADA", use_container_width=True, disabled=ya_llego, type="primary" if not ya_llego else "secondary"):
+            hora_marca = (datetime.now() - timedelta(hours=5)).strftime("%H:%M:%S")
+            if enviar_google({"accion": "guardar_almuerzo", "fecha": fecha_hoy_str, "empleado": usuario_actual, "evento": "LLEGADA", "hora": hora_marca}):
+                st.success(f"✅ Llegada registrada a las {hora_marca}")
+                st.rerun()
+
+        if c_b2.button("🍽️ SALIDA ALMUERZO", use_container_width=True, disabled=(not ya_llego or ya_salio_alm or ya_salio)):
+            hora_marca = (datetime.now() - timedelta(hours=5)).strftime("%H:%M:%S")
+            if enviar_google({"accion": "guardar_almuerzo", "fecha": fecha_hoy_str, "empleado": usuario_actual, "evento": "SALIDA ALMUERZO", "hora": hora_marca}):
+                st.success(f"✅ Salida a almuerzo registrada a las {hora_marca}")
+                st.rerun()
+
+        if c_b3.button("🔙 REGRESO ALMUERZO", use_container_width=True, disabled=(not ya_salio_alm or ya_volvio_alm or ya_salio)):
+            hora_marca = (datetime.now() - timedelta(hours=5)).strftime("%H:%M:%S")
+            if enviar_google({"accion": "guardar_almuerzo", "fecha": fecha_hoy_str, "empleado": usuario_actual, "evento": "REGRESO ALMUERZO", "hora": hora_marca}):
+                st.success(f"✅ Regreso de almuerzo registrado a las {hora_marca}")
+                st.rerun()
+
+        if c_b4.button("🔴 SALIDA", use_container_width=True, disabled=(not ya_llego or ya_salio), type="primary" if (ya_llego and not ya_salio) else "secondary"):
+            hora_marca = (datetime.now() - timedelta(hours=5)).strftime("%H:%M:%S")
+            if enviar_google({"accion": "guardar_almuerzo", "fecha": fecha_hoy_str, "empleado": usuario_actual, "evento": "SALIDA", "hora": hora_marca}):
+                st.success(f"✅ Salida registrada a las {hora_marca}")
+                st.rerun()
+
+        if not mis_marcaciones_hoy.empty:
+            st.markdown("**Tus registros de hoy:**")
+            st.dataframe(mis_marcaciones_hoy[['fecha', 'evento', 'hora']], use_container_width=True, hide_index=True)
+
+        # --- BLOQUE 2: AUDITORÍA Y CÁLCULO DE HORAS (SOLO ADMIN) ---
+        if st.session_state['rol'] == 'admin':
+            st.divider()
+            st.markdown("### 📊 Control de Asistencia del Personal (Administrador)")
+            
+            # Hora límite de entrada para marcar retardos (Formato 24h: "08:05:00" = 5 min de gracia)
+            HORA_ENTRADA_LIMITE = "08:05:00"
+
+            cf1, cf2, cf3 = st.columns(3)
+            f_h_ini = cf1.date_input("📅 Desde", value=fecha_hoy_col, key="fh_ini")
+            f_h_fin = cf2.date_input("📅 Hasta", value=fecha_hoy_col, key="fh_fin")
+            emp_h_sel = cf3.selectbox("👤 Empleado", ["TODOS"] + df_users_db['nombre'].tolist(), key="emp_h_sel")
+
+            if not df_horarios.empty:
+                df_h_fil = df_horarios.copy()
+                df_h_fil['fecha_dt'] = pd.to_datetime(df_h_fil['fecha'], dayfirst=True, errors='coerce').dt.date
+                df_h_fil = df_h_fil[(df_h_fil['fecha_dt'] >= f_h_ini) & (df_h_fil['fecha_dt'] <= f_h_fin)]
+                if emp_h_sel != "TODOS":
+                    df_h_fil = df_h_fil[df_h_fil['empleado'].str.upper() == emp_h_sel.upper()]
+
+                # Resumen cruzado por Empleado y Fecha (Entrada vs Salida y Horas trabajadas)
+                resumen_dias = []
+                for (fec, emp), grupo in df_h_fil.groupby(['fecha', 'empleado']):
+                    ev_dict = dict(zip(grupo['evento'].str.upper(), grupo['hora']))
+                    h_llegada = ev_dict.get('LLEGADA', '—')
+                    h_sal_alm = ev_dict.get('SALIDA ALMUERZO', '—')
+                    h_reg_alm = ev_dict.get('REGRESO ALMUERZO', '—')
+                    h_salida = ev_dict.get('SALIDA', '—')
+
+                    # Estado de puntualidad
+                    if h_llegada != '—':
+                        estado_punt = "⚠️ Tarde" if h_llegada > HORA_ENTRADA_LIMITE else "✅ A tiempo"
+                    else:
+                        estado_punt = "❓ Sin llegada"
+
+                    # Cálculo de tiempo neto trabajado
+                    horas_trab = "En turno"
+                    if h_llegada != '—' and h_salida != '—':
+                        try:
+                            t1 = datetime.strptime(h_llegada, "%H:%M:%S")
+                            t2 = datetime.strptime(h_salida, "%H:%M:%S")
+                            diff = t2 - t1
+                            # Descontar tiempo de almuerzo si registró ambos eventos
+                            if h_sal_alm != '—' and h_reg_alm != '—':
+                                ta1 = datetime.strptime(h_sal_alm, "%H:%M:%S")
+                                ta2 = datetime.strptime(h_reg_alm, "%H:%M:%S")
+                                diff -= (ta2 - ta1)
+                            total_seg = max(0, int(diff.total_seconds()))
+                            hrs, rem = divmod(total_seg, 3600)
+                            mins, _ = divmod(rem, 60)
+                            horas_trab = f"{hrs}h {mins}m"
+                        except:
+                            horas_trab = "Error formato"
+
+                    resumen_dias.append({
+                        "Fecha": fec,
+                        "Empleado": emp,
+                        "Llegada": h_llegada,
+                        "Puntualidad": estado_punt,
+                        "Salida Alm.": h_sal_alm,
+                        "Regreso Alm.": h_reg_alm,
+                        "Salida": h_salida,
+                        "Tiempo Trabajado": horas_trab
+                    })
+
+                if resumen_dias:
+                    st.markdown("#### 📋 Resumen Consolidado por Jornada")
+                    st.dataframe(pd.DataFrame(resumen_dias), use_container_width=True, hide_index=True)
+
+                with st.expander("🔍 Ver registros individuales y eliminar errores"):
+                    st.dataframe(df_h_fil[['fecha', 'empleado', 'evento', 'hora']], use_container_width=True, hide_index=True)
+                    if not df_h_fil.empty:
+                        opciones_del_h = [f"{r['fecha']} | {r['empleado']} | {r['evento']} | {r['hora']}" for _, r in df_h_fil.iterrows()]
+                        reg_del = st.selectbox("Seleccionar marcación para eliminar:", ["Seleccionar..."] + opciones_del_h)
+                        if reg_del != "Seleccionar...":
+                            hora_a_borrar = reg_del.split(" | ")[-1].strip()
+                            if st.button("🗑️ Eliminar Marcación Seleccionada", type="primary"):
+                                if enviar_google({"accion": "eliminar_horario", "id_busqueda": hora_a_borrar}):
+                                    st.success("✅ Registro de horario eliminado.")
+                                    st.rerun()
+            else:
+                st.info("Aún no hay registros de horarios en este año.")
+                
     # --- HISTORIAL GENERAL (Visible para todos bajo las pestañas) ---
     st.divider()
     st.subheader("📋 Historial de Órdenes")
