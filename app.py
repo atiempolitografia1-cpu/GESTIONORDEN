@@ -312,7 +312,31 @@ def enviar_google(payload):
         return res.status_code == 200
     except: return False
 
-# --- 3. LOGIN ---
+def leer_ventas_ano(clave_ano):
+    sheet_id_temp = CONFIG_ANOS[clave_ano]["sheet_id"]
+    cols = ['fecha', 'n_orden', 'descripcion', 'total', 'abono', 'saldo', 'metodo_pago', 'estado', 'empleado', 'cliente', 'nit', 'celular', 'correo', 'factura', 'historial_pagos']
+    try:
+        url = f"https://docs.google.com/spreadsheets/d/{sheet_id_temp}/gviz/tq?tqx=out:csv&sheet=ventas&t={datetime.now().microsecond}"
+        res = requests.get(url, timeout=10)
+        df = pd.read_csv(io.StringIO(res.text), dtype=str).fillna('')
+        if df.empty:
+            return pd.DataFrame(columns=cols + ['total_n', 'abono_n', 'saldo_n', 'origen_ano'])
+        df = df.iloc[:, :len(cols)]
+        df.columns = cols
+        df['total_n'] = df['total'].apply(a_numero)
+        df['abono_n'] = df['abono'].apply(a_numero)
+        df['saldo_n'] = df['total_n'] - df['abono_n']
+        df['origen_ano'] = clave_ano
+        return df
+    except:
+        return pd.DataFrame(columns=cols + ['total_n', 'abono_n', 'saldo_n', 'origen_ano'])
+
+def enviar_google_url(payload, url_destino):
+    try:
+        res = requests.post(url_destino, json=payload, timeout=15)
+        return res.status_code == 200
+    except:
+        return False
 # --- 3. LOGIN ---
 if 'autenticado' not in st.session_state: st.session_state['autenticado'] = False
 df_users_db = leer_datos("usuarios")
@@ -501,13 +525,38 @@ if opcion == "Ventas":
 
     # --- PESTAÑA EDITAR / ABONAR ---
     with tabs[1]:
-        if not df_v.empty:
-            sel = st.selectbox("Seleccione la Orden a editar:", ["Seleccionar..."] + df_v['n_orden'].tolist())
-            if sel != "Seleccionar...":
-                val = df_v[df_v['n_orden'] == sel].iloc[0]
-                st.info(f"Orden: **{sel}** | Registrada por: **{val['empleado']}**")
+        df_edicion = df_v.copy()
+        df_edicion['origen_ano'] = ano_activo
+
+        # Si estamos en 2027, traemos también las órdenes de 2026 con saldo pendiente
+        if "2027" in ano_activo and "2026 (Histórico)" in CONFIG_ANOS:
+            df_2026_pend = leer_ventas_ano("2026 (Histórico)")
+            if not df_2026_pend.empty:
+                df_2026_pend = df_2026_pend[df_2026_pend['saldo_n'] > 0]
+                if st.session_state['rol'] != 'admin':
+                    df_2026_pend = df_2026_pend[df_2026_pend['empleado'] == st.session_state['usuario']]
+                df_edicion = pd.concat([df_edicion, df_2026_pend], ignore_index=True)
+
+        if not df_edicion.empty:
+            # Creamos etiquetas claras para distinguir si una orden es de 2027 o pendiente de 2026
+            df_edicion['etiqueta_sel'] = df_edicion.apply(
+                lambda r: f"[2026] {r['n_orden']} - {r['cliente']} (Saldo: {formato_pesos(r['saldo_n'])})"
+                if "2026" in str(r['origen_ano']) else f"{r['n_orden']} - {r['cliente']}",
+                axis=1
+            )
+
+            sel_label = st.selectbox("Seleccione la Orden a editar:", ["Seleccionar..."] + df_edicion['etiqueta_sel'].tolist())
+            if sel_label != "Seleccionar...":
+                val = df_edicion[df_edicion['etiqueta_sel'] == sel_label].iloc[0]
+                sel = val['n_orden']
+                ano_de_esta_orden = val['origen_ano']
+                es_orden_2026 = "2026" in str(ano_de_esta_orden)
+
+                if es_orden_2026:
+                    st.warning(f"📌 **Orden del año 2026 (N° {sel})** | Registrada por: **{val['empleado']}**. El saldo se descontará en 2026 y el dinero entrará a la caja de **{ano_activo}**.")
+                else:
+                    st.info(f"Orden: **{sel}** | Registrada por: **{val['empleado']}**")
                 
-                # 1. EL FORMULARIO (Solo para capturar datos y actualizar)
                 with st.form("f_edicion_pro"):
                     c1, c2 = st.columns(2)
                     e_cli = c1.text_input("Cliente", value=val['cliente'])
@@ -536,38 +585,77 @@ if opcion == "Ventas":
                     
                     submit = st.form_submit_button("💾 ACTUALIZAR ORDEN", use_container_width=True)
 
-                    # Reemplaza el bloque 'if submit:' dentro del formulario de la pestaña 1:
                     if submit:
                         h_pago = val['historial_pagos']
                         f_abono_str = fecha_abono_manual.strftime('%d/%m/%Y')
                         if e_nab > 0:
                             h_pago += f" | +{formato_pesos(e_nab)} ({e_met}) {f_abono_str}"
-    
-                        payload = {
-                            "accion": "actualizar", 
-                            "tipo_registro": "ventas", 
-                            "id_busqueda": sel,
-                            "cliente": e_cli, 
-                            "nit": e_nit, 
-                            "celular": e_cel, 
-                            "correo": e_cor, 
-                            "factura": e_fac,
-                            "descripcion": e_desc, 
-                            "total": float(e_tot), 
-                            "abono": float(nuevo_abono_total),
-                            "saldo": float(nuevo_saldo), 
-                            "estado": e_est, 
-                            "historial_pagos": h_pago,
-                            "datos_caja": {
-                                "fecha": f_abono_str,
-                                "n_orden": str(sel),
-                                "valor": float(e_nab),
-                                "metodo": str(e_met),
-                                "empleado": str(st.session_state['usuario'])
-                            } if e_nab > 0 else None
-                        }
-    
-                        if enviar_google(payload):
+
+                        url_script_orden = CONFIG_ANOS[ano_de_esta_orden]["url_script"]
+
+                        if es_orden_2026:
+                            # 1. Actualizamos la orden en el Excel de 2026 (sin duplicar caja allá)
+                            payload_orden_2026 = {
+                                "accion": "actualizar",
+                                "tipo_registro": "ventas",
+                                "id_busqueda": sel,
+                                "cliente": e_cli,
+                                "nit": e_nit,
+                                "celular": e_cel,
+                                "correo": e_cor,
+                                "factura": e_fac,
+                                "descripcion": e_desc,
+                                "total": float(e_tot),
+                                "abono": float(nuevo_abono_total),
+                                "saldo": float(nuevo_saldo),
+                                "estado": e_est,
+                                "historial_pagos": h_pago,
+                                "datos_caja": None
+                            }
+                            ok_orden = enviar_google_url(payload_orden_2026, url_script_orden)
+
+                            # 2. Registramos el ingreso de dinero directamente en la caja del año actual (2027)
+                            ok_caja = True
+                            if e_nab > 0:
+                                payload_caja_2027 = {
+                                    "accion": "insertar",
+                                    "tipo_registro": "caja",
+                                    "fecha": f_abono_str,
+                                    "n_orden": f"{sel} (2026)",
+                                    "valor": float(e_nab),
+                                    "metodo": str(e_met),
+                                    "empleado": str(st.session_state['usuario'])
+                                }
+                                ok_caja = enviar_google_url(payload_caja_2027, URL_SCRIPT)
+                            exito = ok_orden and ok_caja
+                        else:
+                            # Flujo normal para órdenes del mismo año seleccionado
+                            payload = {
+                                "accion": "actualizar", 
+                                "tipo_registro": "ventas", 
+                                "id_busqueda": sel,
+                                "cliente": e_cli, 
+                                "nit": e_nit, 
+                                "celular": e_cel, 
+                                "correo": e_cor, 
+                                "factura": e_fac,
+                                "descripcion": e_desc, 
+                                "total": float(e_tot), 
+                                "abono": float(nuevo_abono_total),
+                                "saldo": float(nuevo_saldo), 
+                                "estado": e_est, 
+                                "historial_pagos": h_pago,
+                                "datos_caja": {
+                                    "fecha": f_abono_str,
+                                    "n_orden": str(sel),
+                                    "valor": float(e_nab),
+                                    "metodo": str(e_met),
+                                    "empleado": str(st.session_state['usuario'])
+                                } if e_nab > 0 else None
+                            }
+                            exito = enviar_google_url(payload, url_script_orden)
+
+                        if exito:
                             st.session_state['pdf_edicion'] = {
                                 "n_orden": sel,
                                 "cliente": e_cli,
@@ -590,10 +678,8 @@ if opcion == "Ventas":
                     dat = st.session_state['pdf_edicion']
                     st.divider()
                     st.info(f"📄 Recibo de Abono disponible: {dat['n_orden']}")
-                    
                     try:
                         archivo_pdf = generar_recibo_pdf(dat)
-                        
                         col_d, col_l = st.columns([3, 1])
                         col_d.download_button(
                             label=f"📥 DESCARGAR RECIBO DE ABONO",
@@ -603,19 +689,18 @@ if opcion == "Ventas":
                             use_container_width=True,
                             type="primary"
                         )
-                        
                         if col_l.button("✖️ Finalizar", key="limp_edit"):
                             del st.session_state['pdf_edicion']
                             st.rerun()
                     except Exception as e:
                         st.error(f"Error al generar el recibo: {e}")
 
-                # 3. ZONA DE PELIGRO (TAMBIÉN FUERA DEL FORM)
+                # --- ZONA DE PELIGRO ---
                 if st.session_state.get('rol') == 'admin':
                     st.divider()
                     with st.expander("🗑️ Zona de Peligro"):
                         if st.button(f"ELIMINAR ORDEN {sel}", type="primary", use_container_width=True):
-                            if enviar_google({"accion": "eliminar", "tipo_registro": "ventas", "id_busqueda": sel}):
+                            if enviar_google_url({"accion": "eliminar", "tipo_registro": "ventas", "id_busqueda": sel}, CONFIG_ANOS[ano_de_esta_orden]["url_script"]):
                                 st.success(f"✅ Orden {sel} eliminada.")
                                 st.rerun()
                                 
